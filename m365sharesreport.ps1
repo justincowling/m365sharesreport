@@ -1,7 +1,7 @@
 #region Script Help
 <#
 .SYNOPSIS
-    Generates a comprehensive report of shared Microsoft 365 resources across your tenant.
+    Generates a report of shared Microsoft 365 resources across your tenant.
 
 .DESCRIPTION
     This script connects to Microsoft Graph API and retrieves a detailed report of shared resources
