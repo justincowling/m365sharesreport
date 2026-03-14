@@ -71,6 +71,13 @@
     Client secret for app-only authentication (alternative to certificate).
     Note: Certificate-based auth is more secure and recommended for production.
 
+.PARAMETER GenerateFromCache
+    Export a report directly from cached data without connecting to Microsoft Graph.
+    Useful for re-running reports with different filters or output formats after data
+    has already been collected. All filter parameters (ExternalOnly, FilterUserEmail,
+    FilterSiteName) are applied to the cached data.
+    For XLSX output, specify an .xlsx extension in -OutputPath (requires ImportExcel module).
+
 .PARAMETER CachePath
     Path to the cache directory for storing processed site data.
     Default: .\cache
@@ -311,7 +318,11 @@ param(
     [bool]$UseSQLiteCache = $true,
     
     [Parameter(Mandatory = $false)]
-    [string]$SQLiteCacheFile = ".\cache\m365shares.db"
+    [string]$SQLiteCacheFile = ".\cache\m365shares.db",
+
+    # Generate report from cache without connecting to Graph
+    [Parameter(Mandatory = $false)]
+    [switch]$GenerateFromCache
 )
 
 #region Configuration
@@ -3394,6 +3405,39 @@ function ConvertTo-SharingReportEntry {
     return $entry
 }
 
+function Invoke-ReportExport {
+    <#
+    .SYNOPSIS
+        Exports report data to CSV, or XLSX if the output path ends in .xlsx and
+        the ImportExcel module is available. Falls back to CSV with a warning if not.
+    .OUTPUTS
+        The actual output path used (may differ if .xlsx fell back to .csv).
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [array]$ReportData,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath
+    )
+
+    if ($OutputPath -match '\.xlsx$') {
+        if (Get-Module -ListAvailable -Name ImportExcel) {
+            Import-Module ImportExcel -ErrorAction SilentlyContinue -Force
+            $ReportData | Export-Excel -Path $OutputPath -AutoSize -FreezeTopRow -BoldTopRow -AutoFilter
+            return $OutputPath
+        }
+        else {
+            Write-StatusMessage "ImportExcel module not found. Install it with: Install-Module ImportExcel" -Type Warning
+            $OutputPath = $OutputPath -replace '\.xlsx$', '.csv'
+            Write-StatusMessage "Falling back to CSV output: $OutputPath" -Type Warning
+        }
+    }
+
+    $ReportData | Export-Csv -Path $OutputPath -NoTypeInformation -Encoding UTF8
+    return $OutputPath
+}
+
 #endregion
 
 #region Main Script
@@ -3509,6 +3553,111 @@ function Start-M365SharingReport {
         Write-Host "  Max Cache Age:          $CacheMaxAgeDays days" -ForegroundColor White
         Write-Host "═══════════════════════════════════════════════════════════════════" -ForegroundColor Cyan
         Write-Host ""
+    }
+
+    # GenerateFromCache: skip Graph auth and export directly from cached data
+    if ($GenerateFromCache) {
+        Write-StatusMessage "Generate-from-cache mode: no Graph connection required." -Type Info
+        Write-Host ""
+
+        $reportData = @()
+
+        if ($usingSQLite) {
+            Write-StatusMessage "Reading entries from SQLite cache: $SQLiteCacheFile" -Type Info
+            try {
+                $allEntries = Invoke-SqliteQuery -DataSource $script:SQLitePath -Query "SELECT * FROM report_entries"
+                foreach ($entry in $allEntries) {
+                    if ($FilterSiteName -and $entry.site_name -notlike $FilterSiteName) { continue }
+                    $isExternal = $entry.has_external_sharing -eq 1
+                    if ($ExternalOnly -and -not $isExternal) { continue }
+                    $entryObj = [PSCustomObject]@{
+                        SiteName             = $entry.site_name
+                        SiteUrl              = $entry.site_url
+                        SiteType             = $entry.site_type
+                        ResourceType         = $entry.resource_type
+                        ResourceName         = $entry.resource_name
+                        ResourcePath         = $entry.resource_path
+                        ResourceUrl          = $entry.resource_url
+                        PermissionId         = $entry.permission_id
+                        PermissionRoles      = $entry.permission_roles
+                        InternalUsers        = $entry.internal_users
+                        Groups               = $entry.groups
+                        ExternalUsers        = $entry.external_users
+                        SharingLinks         = $entry.sharing_links
+                        LinkUrl              = $entry.link_url
+                        HasExternalSharing   = $isExternal
+                        ExpirationDateTime   = $entry.expiration_datetime
+                        CreatedDateTime      = $entry.created_datetime
+                        LastModifiedDateTime = $entry.last_modified_datetime
+                    }
+                    if ($FilterUserEmail -and -not (Test-EntryMatchesUserFilter -Entry $entryObj -UserEmailFilter $FilterUserEmail)) { continue }
+                    $reportData += $entryObj
+                }
+            }
+            catch {
+                Write-StatusMessage "Failed to read from SQLite cache: $($_.Exception.Message)" -Type Error
+                Close-SQLiteCache
+                Close-LogFile
+                return
+            }
+        }
+        else {
+            $jsonSitesPath = Join-Path $CachePath "sites"
+            if (-not (Test-Path $jsonSitesPath)) {
+                Write-StatusMessage "No cache found at: $jsonSitesPath. Run the script without -GenerateFromCache first to collect data." -Type Error
+                Close-LogFile
+                return
+            }
+            $jsonFiles = Get-ChildItem $jsonSitesPath -Filter "*.json"
+            Write-StatusMessage "Reading $($jsonFiles.Count) site(s) from JSON cache: $jsonSitesPath" -Type Info
+            foreach ($file in $jsonFiles) {
+                try {
+                    $cache = Get-Content $file.FullName -Raw | ConvertFrom-Json
+                    if ($FilterSiteName -and $cache.SiteName -notlike $FilterSiteName) { continue }
+                    foreach ($entry in $cache.ReportEntries) {
+                        $isExternal = $entry.HasExternalSharing -eq $true -or $entry.HasExternalSharing -eq "True"
+                        if ($ExternalOnly -and -not $isExternal) { continue }
+                        if ($FilterUserEmail -and -not (Test-EntryMatchesUserFilter -Entry $entry -UserEmailFilter $FilterUserEmail)) { continue }
+                        $reportData += [PSCustomObject]$entry
+                    }
+                }
+                catch {
+                    Write-Verbose "Skipping unreadable cache file: $($file.Name) - $($_.Exception.Message)"
+                }
+            }
+        }
+
+        if ($reportData.Count -eq 0) {
+            Write-StatusMessage "No cached items found matching the criteria." -Type Warning
+            if ($usingSQLite) { Close-SQLiteCache }
+            Close-LogFile
+            return
+        }
+
+        Write-StatusMessage "Exporting report to: $OutputPath" -Type Progress
+        try {
+            $OutputPath = Invoke-ReportExport -ReportData $reportData -OutputPath $OutputPath
+            $externalCount = ($reportData | Where-Object { $_.HasExternalSharing -eq $true }).Count
+
+            Write-Host ""
+            Write-StatusMessage "Report generated successfully from cache!" -Type Success
+            Write-Host ""
+            Write-Host "═══════════════════════════════════════════════════════════════════" -ForegroundColor Green
+            Write-Host "  Report Summary (from cache)" -ForegroundColor Green
+            Write-Host "═══════════════════════════════════════════════════════════════════" -ForegroundColor Green
+            Write-Host "  Shared Items Found:     $($reportData.Count)" -ForegroundColor White
+            Write-Host "  External Sharing Items: $externalCount" -ForegroundColor $(if ($externalCount -gt 0) { 'Yellow' } else { 'White' })
+            Write-Host "  Output File:            $OutputPath" -ForegroundColor White
+            Write-Host "═══════════════════════════════════════════════════════════════════" -ForegroundColor Green
+            Write-Host ""
+        }
+        catch {
+            Write-StatusMessage "Failed to export report: $($_.Exception.Message)" -Type Error
+        }
+
+        if ($usingSQLite) { Close-SQLiteCache }
+        Close-LogFile
+        return
     }
     
     # Step 1: Check modules
@@ -3726,7 +3875,7 @@ function Start-M365SharingReport {
     Write-StatusMessage "Exporting report to: $OutputPath" -Type Progress
     
     try {
-        $reportData | Export-Csv -Path $OutputPath -NoTypeInformation -Encoding UTF8
+        $OutputPath = Invoke-ReportExport -ReportData $reportData -OutputPath $OutputPath
         
         Write-Host ""
         Write-StatusMessage "Report generated successfully!" -Type Success

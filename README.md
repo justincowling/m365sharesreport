@@ -136,6 +136,12 @@ The script uses SQLite caching by default to speed up subsequent runs. Cache is 
 | `-CertificateThumbprint` | String | Certificate thumbprint for app-only auth (recommended) |
 | `-ClientSecret` | String | Client secret for app-only auth (less secure than certificate) |
 
+### Report Generation Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `-GenerateFromCache` | Switch | `$false` | Export a report from cached data without connecting to Microsoft Graph. Combine with `-ExternalOnly`, `-FilterUserEmail`, or `-FilterSiteName` to filter the output. Use an `.xlsx` extension in `-OutputPath` to produce an Excel file (requires `ImportExcel` module). |
+
 ### Rate Limiting Parameters
 
 | Parameter | Type | Default | Description |
@@ -157,7 +163,42 @@ The script uses SQLite caching by default to speed up subsequent runs. Cache is 
 |-----------|------|---------|-------------|
 | `-LogPath` | String | `.\logs` | Directory for log files |
 
-## Output Columns
+## Output
+
+### CSV Report
+
+The script always outputs a CSV file at the path specified by `-OutputPath` (default: `.\M365SharingReport_<timestamp>.csv`). The report is generated at the end of every run, combining freshly scanned data with data served from cache.
+
+### Direct XLSX Output
+
+Specify an `.xlsx` extension in `-OutputPath` to generate an Excel workbook directly. This requires the `ImportExcel` module:
+
+```powershell
+# Install once
+Install-Module ImportExcel -Scope CurrentUser
+
+# Output directly as XLSX
+.\m365sharesreport.ps1 -OutputPath ".\SharingReport.xlsx"
+
+# Also works with -GenerateFromCache
+.\m365sharesreport.ps1 -GenerateFromCache -OutputPath ".\SharingReport.xlsx"
+```
+
+If `ImportExcel` is not installed and `.xlsx` is requested, the script falls back to CSV automatically.
+
+### Opening a CSV in Excel (XLSX)
+
+The CSV is UTF-8 encoded. To open it correctly in Excel:
+
+1. Open Excel and go to **Data > Get Data > From Text/CSV**
+2. Select the generated `.csv` file
+3. In the import wizard, ensure the delimiter is set to **Comma** and encoding is **UTF-8**
+4. Click **Load**
+5. To save as XLSX: **File > Save As**, choose **Excel Workbook (*.xlsx)**
+
+> **Tip:** Double-clicking the CSV directly may cause Excel to misread UTF-8 characters (e.g. accented names). Use the Data import wizard instead.
+
+### Output Columns
 
 The generated CSV includes the following columns:
 
@@ -247,6 +288,33 @@ Pre-populate cache from an existing CSV to avoid re-scanning:
 ```powershell
 .\m365sharesreport.ps1 -ImportCacheFromCsv ".\M365SharingReport_20251231.csv"
 ```
+
+### Generate Report from Cache (No Graph Connection)
+
+Once data has been collected, you can re-export reports from the local cache without
+authenticating to Microsoft Graph. This is useful for applying different filters or
+producing reports in different formats from data you've already gathered.
+
+```powershell
+# CSV report from cached data (no sign-in required)
+.\m365sharesreport.ps1 -GenerateFromCache
+
+# Filter to only external shares
+.\m365sharesreport.ps1 -GenerateFromCache -ExternalOnly
+
+# Filter to a specific user or domain
+.\m365sharesreport.ps1 -GenerateFromCache -FilterUserEmail "*@partner.com"
+
+# Filter to sites matching a pattern
+.\m365sharesreport.ps1 -GenerateFromCache -FilterSiteName "*HR*"
+
+# Export directly as XLSX (requires: Install-Module ImportExcel)
+.\m365sharesreport.ps1 -GenerateFromCache -OutputPath ".\SharingReport.xlsx"
+```
+
+> **Note:** `-GenerateFromCache` reads from the SQLite cache (`.\ cache\m365shares.db`) by default,
+> or falls back to the JSON cache directory if SQLite is not in use. Run a normal scan first
+> to populate the cache.
 
 ## Performance Considerations
 
