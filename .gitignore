@@ -1,0 +1,8 @@
+# Ignore generated report files
+*.csv
+
+# Ignore cache directory contents
+cache/
+
+# Ignore log files
+logs/
