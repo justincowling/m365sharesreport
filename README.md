@@ -16,19 +16,19 @@ When you run the script without app credentials, it uses your user account's per
 
 **Capabilities:**
 - Scans SharePoint sites you have access to
-- Cannot access other users' OneDrive accounts
 - Suitable for spot-checks and personal audits
-
-**Limitations:**
-- Restricted to sites where your account has permissions
-- Cannot scan employee OneDrive personal sites (privacy boundary)
+- Cannot access other users' OneDrive accounts
 
 ### Application (App-Only) Authentication
 
-For comprehensive tenant-wide audits, use a Microsoft Entra ID App Registration:
+For comprehensive tenant-wide audits, use a Microsoft Entra ID App Registration with either a certificate (recommended) or a client secret:
 
 ```powershell
+# Using a certificate
 .\m365sharesreport.ps1 -ClientId "your-app-id" -TenantId "your-tenant.onmicrosoft.com" -CertificateThumbprint "ABC123..."
+
+# Using a client secret
+.\m365sharesreport.ps1 -ClientId "your-app-id" -TenantId "your-tenant.onmicrosoft.com" -ClientSecret "your-secret"
 ```
 
 **Capabilities:**
@@ -197,7 +197,11 @@ Identify all resources accessible to people outside your organization:
 Review sharing in employee OneDrives (requires app-only authentication):
 
 ```powershell
+# Using a certificate (recommended)
 .\m365sharesreport.ps1 -IncludeSharePoint:$false -ClientId "..." -TenantId "..." -CertificateThumbprint "..."
+
+# Using a client secret
+.\m365sharesreport.ps1 -IncludeSharePoint:$false -ClientId "..." -TenantId "..." -ClientSecret "..."
 ```
 
 ### Filter by External Domain
@@ -221,7 +225,11 @@ Report on sites matching a naming pattern:
 Set up automated weekly reports using app-only authentication:
 
 ```powershell
+# Using a certificate (recommended for unattended/scheduled runs)
 .\m365sharesreport.ps1 -ClientId "your-app-id" -TenantId "your-tenant.onmicrosoft.com" -CertificateThumbprint "ABC123..."
+
+# Using a client secret
+.\m365sharesreport.ps1 -ClientId "your-app-id" -TenantId "your-tenant.onmicrosoft.com" -ClientSecret "your-secret"
 ```
 
 ### Fresh Scan (Ignore Cache)
@@ -242,14 +250,16 @@ Pre-populate cache from an existing CSV to avoid re-scanning:
 
 ## Performance Considerations
 
-Scan times depend on your tenant size and the number of shared items:
+Scan times depend on your tenant size and the number of shared items. These tenant sizes
+are just opinions really about the size of a tenant reletave to what I think the script 
+can handle.
 
 | Tenant Size | Sites | Estimated Time (First Run) | With Cache |
 |-------------|-------|---------------------------|------------|
 | Small | < 50 | 2-15 minutes | < 2 minutes |
 | Medium | 50-500 | 15-60 minutes | 5-15 minutes |
 | Large | 500-2,000 | 1-4 hours | 15-45 minutes |
-| Enterprise | 2,000+ | 4+ hours | 30-90 minutes |
+| X-Large | 2,000+ | 4+ hours | 30-90 minutes |
 
 **Tips:**
 - The SQLite cache (enabled by default) dramatically speeds up subsequent runs
