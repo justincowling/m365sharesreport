@@ -60,7 +60,7 @@ if ($missingGraphModules.Count -eq 0) {
     }
 }
 
-# Test 3: PSSQLite Module (renumber comment)
+# Test 3: PSSQLite Module
 Write-Host "[...] Checking PSSQLite module..." -ForegroundColor White
 try {
     $pssqliteModule = Get-Module -ListAvailable PSSQLite -ErrorAction SilentlyContinue
@@ -112,7 +112,32 @@ try {
     }
 }
 
-# Test 5: ThreadJob Execution Test
+# Test 5: ImportExcel Module (optional - enables XLSX output)
+Write-Host "[...] Checking ImportExcel module (optional)..." -ForegroundColor White
+try {
+    $importExcelModule = Get-Module -ListAvailable ImportExcel -ErrorAction SilentlyContinue
+    if ($importExcelModule) {
+        $results += [PSCustomObject]@{
+            Test = "ImportExcel Module (optional)"
+            Status = "PASS"
+            Details = "Version $($importExcelModule.Version) available - XLSX output enabled"
+        }
+    } else {
+        $results += [PSCustomObject]@{
+            Test = "ImportExcel Module (optional)"
+            Status = "INFO"
+            Details = "Not installed. XLSX output will fall back to CSV. Install with: Install-Module -Name ImportExcel -Scope CurrentUser"
+        }
+    }
+} catch {
+    $results += [PSCustomObject]@{
+        Test = "ImportExcel Module (optional)"
+        Status = "INFO"
+        Details = "Could not check module: $($_.Exception.Message)"
+    }
+}
+
+# Test 6: ThreadJob Execution Test
 Write-Host "[...] Testing ThreadJob execution..." -ForegroundColor White
 try {
     Import-Module ThreadJob -ErrorAction Stop
@@ -138,7 +163,7 @@ try {
     }
 }
 
-# Test 5: SQLite Read/Write Operations
+# Test 7: SQLite Read/Write Operations
 Write-Host "[...] Testing SQLite read/write operations..." -ForegroundColor White
 try {
     Import-Module PSSQLite -ErrorAction Stop
@@ -174,7 +199,7 @@ try {
     }
 }
 
-# Test 6: SQLite WAL Mode (for concurrent access)
+# Test 8: SQLite WAL Mode (for concurrent access)
 Write-Host "[...] Testing SQLite WAL mode..." -ForegroundColor White
 try {
     Import-Module PSSQLite -ErrorAction Stop
@@ -209,7 +234,7 @@ try {
     }
 }
 
-# Test 7: Concurrent Collections
+# Test 9: Concurrent Collections
 Write-Host "[...] Testing concurrent collections..." -ForegroundColor White
 try {
     $queue = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
@@ -243,7 +268,7 @@ try {
     }
 }
 
-# Test 8: System.Threading.Interlocked availability
+# Test 10: System.Threading.Interlocked availability
 Write-Host "[...] Testing Interlocked availability..." -ForegroundColor White
 try {
     # Verify System.Threading.Interlocked is available
@@ -273,7 +298,7 @@ try {
     }
 }
 
-# Test 9: Main Script Present
+# Test 11: Main Script Present
 Write-Host "[...] Checking main script..." -ForegroundColor White
 try {
     $scriptPath = Join-Path $PSScriptRoot "m365sharesreport.ps1"
@@ -336,6 +361,10 @@ if ($failures.Count -eq 0) {
     if ($warnings.Count -gt 0) {
         Write-Host "  ⚠ $($warnings.Count) warning(s) - review recommended but not blocking" -ForegroundColor Yellow
     }
+    $importExcelMissing = $results | Where-Object { $_.Test -like "ImportExcel*" -and $_.Status -eq "INFO" }
+    if ($importExcelMissing) {
+        Write-Host "  ℹ Optional: Install-Module ImportExcel -Scope CurrentUser  (enables -OutputPath .xlsx)" -ForegroundColor Cyan
+    }
     Write-Host ""
     Write-Host "  Ready to run m365sharesreport.ps1" -ForegroundColor Green
     Write-Host ""
@@ -354,6 +383,7 @@ if ($failures.Count -eq 0) {
     Write-Host "    Install-Module -Name Microsoft.Graph -Scope CurrentUser" -ForegroundColor Gray
     Write-Host "    Install-Module -Name PSSQLite -Scope CurrentUser" -ForegroundColor Gray
     Write-Host "    Install-Module -Name ThreadJob -Scope CurrentUser" -ForegroundColor Gray
+    Write-Host "    Install-Module -Name ImportExcel -Scope CurrentUser   # Optional: enables .xlsx output" -ForegroundColor Gray
     Write-Host ""
 }
 
